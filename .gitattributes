@@ -1,0 +1,5 @@
+# Windows scripts are stored exactly as-is (with Windows line endings) so they run correctly
+# straight from GitHub's "Download ZIP".
+*.cmd  -text
+*.ps1  -text
+*.vbs  -text
