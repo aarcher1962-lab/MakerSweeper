@@ -152,6 +152,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Xml;
 
 public static class MakerPreview
@@ -922,6 +923,41 @@ public class MakerListSorter : System.Collections.IComparer
         return Desc ? -r : r;
     }
 }
+
+// Builds a preview on a background thread so the window never freezes, even if a file is slow
+// to read (for example a cloud file that Windows has to download first).
+public class PreviewJob
+{
+    public volatile bool Done;
+    public Bitmap Result;
+    public string Info = "";
+    public bool Small;
+    public string Path;
+
+    public PreviewJob(string path, int size)
+    {
+        Path = path;
+        Thread t = new Thread(delegate ()
+        {
+            try
+            {
+                string info;
+                Bitmap b = MakerPreview.Get(path, size, out info);
+                Info = info;
+                if (b == null)
+                {
+                    try { b = Icon.ExtractAssociatedIcon(path).ToBitmap(); Small = true; } catch { }
+                }
+                Result = b;
+            }
+            catch (Exception ex) { Info = "Preview problem: " + ex.Message; }
+            Done = true;
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+    }
+}
 '@
 $script:PreviewOK = $false
 $script:PreviewErr = ''
@@ -946,7 +982,7 @@ foreach ($c in @(
 
 # ------------------------------------------------------------------ UI
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'Maker File Sweeper  -  v3.5'
+$form.Text = 'Maker File Sweeper  -  v3.6'
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $form.Size = New-Object System.Drawing.Size([Math]::Min(1600, $wa.Width - 40), [Math]::Min(860, $wa.Height - 40))
 $form.StartPosition = 'CenterScreen'
@@ -1107,6 +1143,20 @@ function New-FolderBitmap([int]$size) {
     return $b
 }
 
+function New-CloudBitmap([int]$size) {
+    $b = New-Object System.Drawing.Bitmap($size, $size)
+    $g = [System.Drawing.Graphics]::FromImage($b)
+    $g.SmoothingMode = 'AntiAlias'
+    $br = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(110, 160, 220))
+    $u = $size / 16.0
+    $g.FillEllipse($br, [float](2 * $u), [float](7 * $u), [float](6 * $u), [float](6 * $u))
+    $g.FillEllipse($br, [float](5 * $u), [float](4 * $u), [float](7 * $u), [float](7 * $u))
+    $g.FillEllipse($br, [float](9 * $u), [float](7 * $u), [float](5 * $u), [float](6 * $u))
+    $g.FillRectangle($br, [float](4 * $u), [float](9.5 * $u), [float](8 * $u), [float](3.5 * $u))
+    $br.Dispose(); $g.Dispose()
+    return $b
+}
+
 function New-PreviewPane {
     $pane = @{
         Path = $null; Pending = $null; Busy = $false
@@ -1158,7 +1208,12 @@ function New-PreviewPane {
     $timer.Interval = 250; $timer.Tag = $pane
     $timer.Add_Tick({ $this.Stop(); $p = $this.Tag; Show-PreviewIn $p $p.Pending })
 
-    $pane.Panel = $panel; $pane.Pic = $pic; $pane.Web = $web; $pane.Info = $info; $pane.Timer = $timer
+    $poll = New-Object System.Windows.Forms.Timer
+    $poll.Interval = 120; $poll.Tag = $pane
+    $poll.Add_Tick({ Complete-PreviewJob $this.Tag })
+
+    $pane.Panel = $panel; $pane.Pic = $pic; $pane.Web = $web; $pane.Info = $info; $pane.Timer = $timer; $pane.Poll = $poll
+    $pane.Job = $null; $pane.JobStart = $null; $pane.JobHead = ''
     return $pane
 }
 
@@ -1625,7 +1680,6 @@ function Set-PaneImage($pane, $bmp, [bool]$small) {
 }
 
 function Show-PreviewIn($pane, [string]$path) {
-    if ($pane.Busy) { $pane.Timer.Start(); return }
     if (-not $path -or $path -eq $pane.Path) { return }
     $pane.Path = $path
     if (-not (Test-Path -LiteralPath $path)) {
@@ -1645,10 +1699,9 @@ function Show-PreviewIn($pane, [string]$path) {
 
     $head = "$($fi.Name)`n$('{0:N0}' -f [math]::Ceiling($fi.Length / 1KB)) KB   -   modified $($fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))"
     if (Test-CloudOnly $fi) {
+        $pane.Job = $null; $pane.Poll.Stop()
         $pane.Web.Visible = $false; $pane.Pic.Visible = $true
-        $ico = $null
-        try { $ico = ([System.Drawing.Icon]::ExtractAssociatedIcon($fi.FullName)).ToBitmap() } catch { }
-        Set-PaneImage $pane $ico $true
+        Set-PaneImage $pane (New-CloudBitmap 128) $true
         $pane.Info.Text = "$head`nOnline-only (stored in the cloud, not on this PC). No preview, so it isn't downloaded. 'Open file' will download it."
         return
     }
@@ -1668,28 +1721,34 @@ function Show-PreviewIn($pane, [string]$path) {
     }
 
     $pane.Web.Visible = $false; $pane.Pic.Visible = $true
-    $pane.Busy = $true
-    try {
-        [System.Windows.Forms.Application]::DoEvents()
-        $info = ''
-        $bmp = $null
-        $small = $false
-        if ($script:PreviewOK) {
-            try { $bmp = [MakerPreview]::Get($fi.FullName, 512, [ref]$info) }
-            catch { $info = "Preview problem: $($_.Exception.Message)" }
-        } else {
-            $info = "Previews unavailable on this PC: $script:PreviewErr"
-        }
-        if (-not $bmp) {
-            try { $bmp = ([System.Drawing.Icon]::ExtractAssociatedIcon($fi.FullName)).ToBitmap(); $small = $true } catch { }
-        }
-        if ($pane.Path -ne $path) { if ($bmp) { $bmp.Dispose() }; return }   # user already moved on
-        Set-PaneImage $pane $bmp $small
-        $pane.Info.Text = "$head`n$info"
-    } finally { $pane.Busy = $false }
+    if (-not $script:PreviewOK) {
+        $pane.Info.Text = "$head`nPreviews unavailable on this PC: $script:PreviewErr"
+        return
+    }
+    # The picture is built on a background thread; Complete-PreviewJob shows it when it's ready.
+    $pane.Job = New-Object PreviewJob($fi.FullName, 512)
+    $pane.JobStart = Get-Date
+    $pane.JobHead = $head
+    $pane.Poll.Start()
 }
 
+function Complete-PreviewJob($pane) {
+    $job = $pane.Job
+    if (-not $job) { $pane.Poll.Stop(); return }
+    if ($job.Done) {
+        $pane.Poll.Stop(); $pane.Job = $null
+        if ($job.Path -ne $pane.Path) { if ($job.Result) { $job.Result.Dispose() }; return }   # user already moved on
+        Set-PaneImage $pane $job.Result $job.Small
+        $pane.Info.Text = "$($pane.JobHead)`n$($job.Info)"
+    } elseif (((Get-Date) - $pane.JobStart).TotalSeconds -gt 20) {
+        $pane.Poll.Stop(); $pane.Job = $null
+        $pane.Info.Text = "$($pane.JobHead)`nPreview is taking too long (the file may be downloading or very large) - skipped."
+    }
+}
+
+$script:SuppressPreview = $false
 $grid.Add_SelectionChanged({
+    if ($script:SuppressPreview) { return }
     $r = $grid.CurrentRow
     if ($r -and $r.DataBoundItem) { Request-Preview $paneScan ([string]$r.DataBoundItem.Row['FullPath']) }
 })
@@ -1763,6 +1822,10 @@ function Find-TreeNode($tv, [string]$path) {
 function Get-IconKey($fi) {
     $key = $fi.Extension.ToLower()
     if (-not $key) { $key = '(none)' }
+    if (Test-CloudOnly $fi) {
+        if (-not $imgs.Images.ContainsKey('cloud')) { $imgs.Images.Add('cloud', (New-CloudBitmap 16)) }
+        return 'cloud'
+    }
     if (-not $imgs.Images.ContainsKey($key)) {
         try { $imgs.Images.Add($key, ([System.Drawing.Icon]::ExtractAssociatedIcon($fi.FullName)).ToBitmap()) } catch { return '' }
     }
@@ -2171,8 +2234,12 @@ function Invoke-RemoveFromList {
         [System.Windows.Forms.MessageBox]::Show('Highlight the rows you want to take off the list first (Ctrl-click or Shift-click for several).', 'Maker File Sweeper') | Out-Null
         return
     }
-    foreach ($r in $rows) { $r.Delete() }
-    $table.AcceptChanges()
+    $script:SuppressPreview = $true
+    try {
+        foreach ($r in $rows) { $r.Delete() }
+        $table.AcceptChanges()
+        $grid.ClearSelection(); $grid.CurrentCell = $null
+    } finally { $script:SuppressPreview = $false }
     Set-Status "Took $($rows.Count) file(s) off the list - the files themselves were not touched. $($table.DefaultView.Count) left in the list. (SCAN again to bring everything back.)"
 }
 
@@ -2197,13 +2264,16 @@ function Invoke-NeverShow([bool]$wholeFolders) {
             $d = $d.TrimEnd('\')
             if (-not ($script:Ignore.Folders | Where-Object { $_ -ieq $d })) { [void]$script:Ignore.Folders.Add($d) }
         }
-        foreach ($r in $affected) { $r.Delete() }
+        $script:SuppressPreview = $true
+        try { foreach ($r in $affected) { $r.Delete() } } finally { $script:SuppressPreview = $false }
         $gone = $affected.Count
     } else {
-        foreach ($r in $rows) { [void]$script:Ignore.Files.Add([string]$r['FullPath']); $r.Delete() }
+        $script:SuppressPreview = $true
+        try { foreach ($r in $rows) { [void]$script:Ignore.Files.Add([string]$r['FullPath']); $r.Delete() } } finally { $script:SuppressPreview = $false }
         $gone = $rows.Count
     }
-    $table.AcceptChanges()
+    $script:SuppressPreview = $true
+    try { $table.AcceptChanges(); $grid.ClearSelection(); $grid.CurrentCell = $null } finally { $script:SuppressPreview = $false }
     Save-Ignore
     Set-Status "$gone file(s) won't be shown again (the files themselves were not touched). Undo with 'Never show again... > Manage hidden items'."
 }
