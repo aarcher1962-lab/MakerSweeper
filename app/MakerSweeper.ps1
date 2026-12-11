@@ -915,7 +915,7 @@ foreach ($c in @(
 
 # ------------------------------------------------------------------ UI
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'Maker File Sweeper  -  v3.3'
+$form.Text = 'Maker File Sweeper  -  v3.4'
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $form.Size = New-Object System.Drawing.Size([Math]::Min(1600, $wa.Width - 40), [Math]::Min(860, $wa.Height - 40))
 $form.StartPosition = 'CenterScreen'
@@ -1021,14 +1021,16 @@ $btnDelete = New-Object System.Windows.Forms.Button
 $btnDelete.Text = 'Delete...'; $btnDelete.Location = '760,46'; $btnDelete.Size = '120,38'
 $btnDelete.BackColor = [System.Drawing.Color]::FromArgb(245, 215, 215)
 
-Reset-ForFlow @($lblProj, $cmbProj, $btnNewProj, $btnAssign, $btnClear, $btnPlan, $btnCsv, $btnMove, $chkCopy, $btnUndo, $btnDelete)
+$btnHideRows = New-Object System.Windows.Forms.Button
+$btnHideRows.Text = 'Remove from list'; $btnHideRows.Size = '140,30'
+Reset-ForFlow @($lblProj, $cmbProj, $btnNewProj, $btnAssign, $btnClear, $btnHideRows, $btnPlan, $btnCsv, $btnMove, $chkCopy, $btnUndo, $btnDelete)
 $lblProj.Margin = '4,10,4,4'; $chkCopy.Margin = '8,14,16,4'; $btnPlan.Margin = '24,4,4,4'
-foreach ($b in @($btnNewProj, $btnAssign, $btnClear, $btnPlan, $btnCsv)) { $b.AutoSize = $true; $b.MinimumSize = New-Object System.Drawing.Size($b.Width, 30) }
+foreach ($b in @($btnNewProj, $btnAssign, $btnClear, $btnHideRows, $btnPlan, $btnCsv)) { $b.AutoSize = $true; $b.MinimumSize = New-Object System.Drawing.Size($b.Width, 30) }
 foreach ($b in @($btnMove, $btnUndo, $btnDelete)) { $b.AutoSize = $true; $b.MinimumSize = New-Object System.Drawing.Size($b.Width, 38) }
 
 $row1 = New-Object System.Windows.Forms.FlowLayoutPanel
 $row1.Dock = 'Top'; $row1.AutoSize = $true; $row1.WrapContents = $true
-$row1.Controls.AddRange(@($lblProj, $cmbProj, $btnNewProj, $btnAssign, $btnClear, $btnPlan, $btnCsv))
+$row1.Controls.AddRange(@($lblProj, $cmbProj, $btnNewProj, $btnAssign, $btnClear, $btnHideRows, $btnPlan, $btnCsv))
 $row2 = New-Object System.Windows.Forms.FlowLayoutPanel
 $row2.Dock = 'Top'; $row2.AutoSize = $true; $row2.WrapContents = $true
 $row2.Controls.AddRange(@($btnMove, $chkCopy, $btnUndo, $btnDelete))
@@ -2126,6 +2128,19 @@ $btnAdd.Add_Click({
 $btnRem.Add_Click({
     if ($lstSrc.SelectedIndex -ge 0) { $lstSrc.Items.RemoveAt($lstSrc.SelectedIndex); Save-Sources $lstSrc.Items }
 })
+# Takes highlighted rows off the list only. The files themselves are not moved, changed or deleted.
+function Invoke-RemoveFromList {
+    $rows = @($grid.SelectedRows | ForEach-Object { $_.DataBoundItem.Row })
+    if ($rows.Count -eq 0) {
+        [System.Windows.Forms.MessageBox]::Show('Highlight the rows you want to take off the list first (Ctrl-click or Shift-click for several).', 'Maker File Sweeper') | Out-Null
+        return
+    }
+    foreach ($r in $rows) { $r.Delete() }
+    $table.AcceptChanges()
+    Set-Status "Took $($rows.Count) file(s) off the list - the files themselves were not touched. $($table.DefaultView.Count) left in the list. (SCAN again to bring everything back.)"
+}
+
+$btnHideRows.Add_Click({ try { Invoke-RemoveFromList } catch { [System.Windows.Forms.MessageBox]::Show("Problem:`n$($_.Exception.Message)", 'Maker File Sweeper') | Out-Null } })
 $btnScan.Add_Click({ if ($script:Scanning) { $script:StopScan = $true; Set-Status 'Stopping...' } else { Invoke-Scan; Apply-ImageFilter } })
 $chkImages.Add_CheckedChanged({ Apply-ImageFilter })
 $btnMove.Add_Click({ try { Invoke-Move } catch { $btnMove.Enabled = $true; [System.Windows.Forms.MessageBox]::Show("Move problem:`n$($_.Exception.Message)", 'Maker File Sweeper') | Out-Null } })
