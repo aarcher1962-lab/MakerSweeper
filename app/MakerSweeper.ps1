@@ -79,6 +79,13 @@ function Test-Excluded([string]$path) {
     return $false
 }
 
+# True for "online-only" cloud placeholders (OneDrive, Google Drive, etc.). Reading their contents
+# makes Windows download them, so the Sweeper never opens them during a scan or preview.
+function Test-CloudOnly($item) {
+    $a = [int]$item.Attributes
+    return (($a -band 0x00400000) -ne 0) -or (($a -band 0x00040000) -ne 0) -or (($a -band 0x1000) -ne 0)
+}
+
 function Get-LightBurnRecents {
     $set = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     $prefs = Join-Path $env:LOCALAPPDATA 'LightBurn\prefs.ini'
@@ -908,7 +915,7 @@ foreach ($c in @(
 
 # ------------------------------------------------------------------ UI
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'Maker File Sweeper  -  v3.2'
+$form.Text = 'Maker File Sweeper  -  v3.3'
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $form.Size = New-Object System.Drawing.Size([Math]::Min(1600, $wa.Width - 40), [Math]::Min(860, $wa.Height - 40))
 $form.StartPosition = 'CenterScreen'
@@ -1250,55 +1257,66 @@ function Update-ClashNotes {
 }
 
 # ------------------------------------------------------------------ scan
+$script:Scanning = $false
+$script:StopScan = $false
+
 function Invoke-Scan {
-    $btnScan.Enabled = $false
+    $script:Scanning = $true; $script:StopScan = $false
+    $btnScan.Text = 'STOP'
     try {
         $table.Rows.Clear()
         $recents = Get-LightBurnRecents
         $found = New-Object System.Collections.ArrayList
+        $n = 0
 
         foreach ($src in $lstSrc.Items) {
+            if ($script:StopScan) { break }
             if (-not (Test-Path -LiteralPath $src)) { continue }
             Set-Status "Scanning $src ..."
             Get-ChildItem -LiteralPath $src -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+                if ($script:StopScan) { return }
+                $n++
+                if ($n % 200 -eq 0) { Set-Status "Scanning $src ...  ($n files looked at)" }
                 $ext = $_.Extension.ToLower()
                 if ($TypeMap.ContainsKey($ext) -and -not (Test-Excluded $_.FullName)) {
-                    [void]$found.Add([pscustomobject]@{ Item = $_; Root = $src })
+                    [void]$found.Add([pscustomobject]@{ Item = $_; Root = $src; Cloud = (Test-CloudOnly $_) })
                 }
             }
         }
 
-        # Hash index of what's already in C:\Maker (only sizes that could match)
-        Set-Status "Checking for duplicates ($($found.Count) files)..."
+        # Only files whose size matches something can be duplicates, so only those get their contents read.
+        # Online-only (cloud) files are never read: that would make OneDrive download every one of them.
+        $local = @($found | Where-Object { -not $_.Cloud })
         $sizes = @{}
-        foreach ($f in $found) { $sizes[$f.Item.Length] = $true }
+        foreach ($f in $local) { if ($sizes.ContainsKey($f.Item.Length)) { $sizes[$f.Item.Length]++ } else { $sizes[$f.Item.Length] = 1 } }
+
+        Set-Status 'Checking C:\Maker for files you already have...'
         $makerHashes = @{}
-        if (Test-Path -LiteralPath $MakerRoot) {
-            Get-ChildItem -LiteralPath $MakerRoot -Recurse -File -Force -ErrorAction SilentlyContinue |
-                Where-Object { $_.FullName -notlike '*\.stversions\*' -and $sizes.ContainsKey($_.Length) } |
-                ForEach-Object {
-                    try { $makerHashes[(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash] = $_.FullName } catch { }
-                }
+        $makerSizes = @{}
+        if (-not $script:StopScan -and (Test-Path -LiteralPath $MakerRoot)) {
+            foreach ($mf in @(Get-ChildItem -LiteralPath $MakerRoot -Recurse -File -Force -ErrorAction SilentlyContinue |
+                    Where-Object { $_.FullName -notlike '*\.stversions\*' -and $sizes.ContainsKey($_.Length) -and -not (Test-CloudOnly $_) })) {
+                if ($script:StopScan) { break }
+                [System.Windows.Forms.Application]::DoEvents()
+                $makerSizes[$mf.Length] = $true
+                try { $makerHashes[(Get-FileHash -LiteralPath $mf.FullName -Algorithm SHA256).Hash] = $mf.FullName } catch { }
+            }
         }
 
-        # Duplicate groups among the found files (hash only files that share a size)
-        $bySize = $found | Group-Object { $_.Item.Length }
+        $toHash = @($local | Where-Object { $sizes[$_.Item.Length] -gt 1 -or $makerSizes.ContainsKey($_.Item.Length) })
         $hashOf = @{}
         $i = 0
-        foreach ($g in $bySize) {
-            $needHash = ($g.Count -gt 1)
-            foreach ($f in $g.Group) {
-                if ($needHash -or $makerHashes.Count -gt 0) {
-                    $i++
-                    if ($i % 25 -eq 0) { Set-Status "Checking for duplicates... $i" }
-                    try { $hashOf[$f.Item.FullName] = (Get-FileHash -LiteralPath $f.Item.FullName -Algorithm SHA256).Hash } catch { }
-                }
-            }
+        foreach ($f in $toHash) {
+            if ($script:StopScan) { break }
+            $i++
+            if ($i % 5 -eq 0) { Set-Status "Checking for duplicates... $i of $($toHash.Count)" }
+            [System.Windows.Forms.Application]::DoEvents()
+            try { $hashOf[$f.Item.FullName] = (Get-FileHash -LiteralPath $f.Item.FullName -Algorithm SHA256).Hash } catch { }
         }
         $dupCount = @{}
         foreach ($h in $hashOf.Values) { if ($dupCount.ContainsKey($h)) { $dupCount[$h]++ } else { $dupCount[$h] = 1 } }
 
-        $hidden = 0
+        $hidden = 0; $cloudN = 0
         $table.BeginLoadData()
         foreach ($f in $found) {
             $it = $f.Item
@@ -1309,6 +1327,7 @@ function Invoke-Scan {
                 if ($chkHideDup.Checked) { $hidden++; continue }
                 $notes += 'Already in Maker'
             }
+            if ($f.Cloud) { $notes += 'Online-only (cloud) - downloads when moved'; $cloudN++ }
             if ($h -and $dupCount[$h] -gt 1) { $notes += "Duplicate ($($dupCount[$h]) identical copies)" }
             if ($recents.Contains($it.FullName)) { $notes += 'In LightBurn Recent Files' }
 
@@ -1330,11 +1349,16 @@ function Invoke-Scan {
 
         $msg = "Found $($table.Rows.Count) maker files."
         if ($hidden) { $msg += "  ($hidden more are already in C:\Maker and are hidden.)" }
-        $msg += '  Highlight rows (Ctrl/Shift-click), pick a project, click Assign.'
+        if ($cloudN) { $msg += "  $cloudN are online-only in the cloud (not downloaded, so not checked for duplicates)." }
+        if ($script:StopScan) { $msg = "Scan STOPPED early - the list may be incomplete.  " + $msg }
+        else { $msg += '  Highlight rows (Ctrl/Shift-click), pick a project, click Assign.' }
         Set-Status $msg
     } catch {
         [System.Windows.Forms.MessageBox]::Show("Scan problem:`n$($_.Exception.Message)", 'Maker File Sweeper') | Out-Null
-    } finally { $btnScan.Enabled = $true }
+    } finally {
+        $script:Scanning = $false
+        $btnScan.Text = 'SCAN'
+    }
 }
 
 # ------------------------------------------------------------------ moving
@@ -1582,6 +1606,14 @@ function Show-PreviewIn($pane, [string]$path) {
     }
 
     $head = "$($fi.Name)`n$('{0:N0}' -f [math]::Ceiling($fi.Length / 1KB)) KB   -   modified $($fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))"
+    if (Test-CloudOnly $fi) {
+        $pane.Web.Visible = $false; $pane.Pic.Visible = $true
+        $ico = $null
+        try { $ico = ([System.Drawing.Icon]::ExtractAssociatedIcon($fi.FullName)).ToBitmap() } catch { }
+        Set-PaneImage $pane $ico $true
+        $pane.Info.Text = "$head`nOnline-only (stored in the cloud, not on this PC). No preview, so it isn't downloaded. 'Open file' will download it."
+        return
+    }
     $pane.Info.Text = "$head`nLoading preview..."
 
     if ($fi.Extension -ieq '.svg') {
@@ -2094,7 +2126,7 @@ $btnAdd.Add_Click({
 $btnRem.Add_Click({
     if ($lstSrc.SelectedIndex -ge 0) { $lstSrc.Items.RemoveAt($lstSrc.SelectedIndex); Save-Sources $lstSrc.Items }
 })
-$btnScan.Add_Click({ Invoke-Scan; Apply-ImageFilter })
+$btnScan.Add_Click({ if ($script:Scanning) { $script:StopScan = $true; Set-Status 'Stopping...' } else { Invoke-Scan; Apply-ImageFilter } })
 $chkImages.Add_CheckedChanged({ Apply-ImageFilter })
 $btnMove.Add_Click({ try { Invoke-Move } catch { $btnMove.Enabled = $true; [System.Windows.Forms.MessageBox]::Show("Move problem:`n$($_.Exception.Message)", 'Maker File Sweeper') | Out-Null } })
 $btnDelete.Add_Click({ try { Invoke-DeleteOne } catch { [System.Windows.Forms.MessageBox]::Show("Delete problem:`n$($_.Exception.Message)", 'Maker File Sweeper') | Out-Null } })
