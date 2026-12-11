@@ -18,6 +18,8 @@ It was built by a hobbyist, for hobbyists, to make a multi-machine maker setup f
 - **Flags duplicates** (by file content, not just name), files already in `C:\Maker`, and files in LightBurn's *Recent Files* list.
 - **MOVE NOW** moves the files into the project you pick. It never overwrites, checks each file arrived intact, logs every move, and **Undo last batch** puts everything back.
 - **Copy instead of move**, for old USB sticks and backups.
+- **Remove from list** tidies the list without touching files, and **Never show again** permanently skips files (or whole folders, like purchased SVG packs) on future scans. Manage that list any time.
+- **OneDrive-friendly:** online-only cloud files are listed but never downloaded during a scan or preview.
 - **Keeps LightBurn's Recent Files working.** After a move, LightBurn's recent list points to the new location. A backup of LightBurn's settings is kept.
 
 ### Explore tab

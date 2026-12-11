@@ -26,6 +26,37 @@ $LogFile      = Join-Path $AppDir 'move-log.csv'
 $BatchFile    = Join-Path $AppDir 'last-batch.json'
 $StdSubs      = @('Design','Laser','Print','CNC','Photos')
 $LBPrefs      = Join-Path $env:LOCALAPPDATA 'LightBurn\prefs.ini'
+$IgnoreFile   = Join-Path $AppDir 'never-show.json'
+
+# ------------------------------------------------------------------ "Never show again" list (kept between runs)
+function Load-Ignore {
+    $o = @{
+        Files   = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        Folders = New-Object System.Collections.ArrayList
+    }
+    if (Test-Path -LiteralPath $IgnoreFile) {
+        try {
+            $j = Get-Content -LiteralPath $IgnoreFile -Raw | ConvertFrom-Json
+            foreach ($f in @($j.Files))   { if ($f) { [void]$o.Files.Add([string]$f) } }
+            foreach ($d in @($j.Folders)) { if ($d) { [void]$o.Folders.Add(([string]$d).TrimEnd('\')) } }
+        } catch { }
+    }
+    return $o
+}
+function Save-Ignore {
+    try {
+        @{ Files = @($script:Ignore.Files); Folders = @($script:Ignore.Folders) } |
+            ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $IgnoreFile -Encoding UTF8
+    } catch { }
+}
+function Test-Ignored([string]$path) {
+    if ($script:Ignore.Files.Contains($path)) { return $true }
+    foreach ($d in $script:Ignore.Folders) {
+        if ($path.StartsWith($d + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+$script:Ignore = Load-Ignore
 
 # File type -> project subfolder
 $TypeMap = @{
@@ -915,7 +946,7 @@ foreach ($c in @(
 
 # ------------------------------------------------------------------ UI
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'Maker File Sweeper  -  v3.4'
+$form.Text = 'Maker File Sweeper  -  v3.5'
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $form.Size = New-Object System.Drawing.Size([Math]::Min(1600, $wa.Width - 40), [Math]::Min(860, $wa.Height - 40))
 $form.StartPosition = 'CenterScreen'
@@ -1023,14 +1054,16 @@ $btnDelete.BackColor = [System.Drawing.Color]::FromArgb(245, 215, 215)
 
 $btnHideRows = New-Object System.Windows.Forms.Button
 $btnHideRows.Text = 'Remove from list'; $btnHideRows.Size = '140,30'
-Reset-ForFlow @($lblProj, $cmbProj, $btnNewProj, $btnAssign, $btnClear, $btnHideRows, $btnPlan, $btnCsv, $btnMove, $chkCopy, $btnUndo, $btnDelete)
+$btnNever = New-Object System.Windows.Forms.Button
+$btnNever.Text = 'Never show again...'; $btnNever.Size = '150,30'
+Reset-ForFlow @($lblProj, $cmbProj, $btnNewProj, $btnAssign, $btnClear, $btnHideRows, $btnNever, $btnPlan, $btnCsv, $btnMove, $chkCopy, $btnUndo, $btnDelete)
 $lblProj.Margin = '4,10,4,4'; $chkCopy.Margin = '8,14,16,4'; $btnPlan.Margin = '24,4,4,4'
-foreach ($b in @($btnNewProj, $btnAssign, $btnClear, $btnHideRows, $btnPlan, $btnCsv)) { $b.AutoSize = $true; $b.MinimumSize = New-Object System.Drawing.Size($b.Width, 30) }
+foreach ($b in @($btnNewProj, $btnAssign, $btnClear, $btnHideRows, $btnNever, $btnPlan, $btnCsv)) { $b.AutoSize = $true; $b.MinimumSize = New-Object System.Drawing.Size($b.Width, 30) }
 foreach ($b in @($btnMove, $btnUndo, $btnDelete)) { $b.AutoSize = $true; $b.MinimumSize = New-Object System.Drawing.Size($b.Width, 38) }
 
 $row1 = New-Object System.Windows.Forms.FlowLayoutPanel
 $row1.Dock = 'Top'; $row1.AutoSize = $true; $row1.WrapContents = $true
-$row1.Controls.AddRange(@($lblProj, $cmbProj, $btnNewProj, $btnAssign, $btnClear, $btnHideRows, $btnPlan, $btnCsv))
+$row1.Controls.AddRange(@($lblProj, $cmbProj, $btnNewProj, $btnAssign, $btnClear, $btnHideRows, $btnNever, $btnPlan, $btnCsv))
 $row2 = New-Object System.Windows.Forms.FlowLayoutPanel
 $row2.Dock = 'Top'; $row2.AutoSize = $true; $row2.WrapContents = $true
 $row2.Controls.AddRange(@($btnMove, $chkCopy, $btnUndo, $btnDelete))
@@ -1270,6 +1303,7 @@ function Invoke-Scan {
         $recents = Get-LightBurnRecents
         $found = New-Object System.Collections.ArrayList
         $n = 0
+        $neverN = 0
 
         foreach ($src in $lstSrc.Items) {
             if ($script:StopScan) { break }
@@ -1281,7 +1315,8 @@ function Invoke-Scan {
                 if ($n % 200 -eq 0) { Set-Status "Scanning $src ...  ($n files looked at)" }
                 $ext = $_.Extension.ToLower()
                 if ($TypeMap.ContainsKey($ext) -and -not (Test-Excluded $_.FullName)) {
-                    [void]$found.Add([pscustomobject]@{ Item = $_; Root = $src; Cloud = (Test-CloudOnly $_) })
+                    if (Test-Ignored $_.FullName) { $neverN++ }
+                    else { [void]$found.Add([pscustomobject]@{ Item = $_; Root = $src; Cloud = (Test-CloudOnly $_) }) }
                 }
             }
         }
@@ -1351,6 +1386,7 @@ function Invoke-Scan {
 
         $msg = "Found $($table.Rows.Count) maker files."
         if ($hidden) { $msg += "  ($hidden more are already in C:\Maker and are hidden.)" }
+        if ($neverN) { $msg += "  ($neverN on your 'Never show again' list were skipped.)" }
         if ($cloudN) { $msg += "  $cloudN are online-only in the cloud (not downloaded, so not checked for duplicates)." }
         if ($script:StopScan) { $msg = "Scan STOPPED early - the list may be incomplete.  " + $msg }
         else { $msg += '  Highlight rows (Ctrl/Shift-click), pick a project, click Assign.' }
@@ -2139,6 +2175,90 @@ function Invoke-RemoveFromList {
     $table.AcceptChanges()
     Set-Status "Took $($rows.Count) file(s) off the list - the files themselves were not touched. $($table.DefaultView.Count) left in the list. (SCAN again to bring everything back.)"
 }
+
+function Invoke-NeverShow([bool]$wholeFolders) {
+    $rows = @($grid.SelectedRows | ForEach-Object { $_.DataBoundItem.Row })
+    if ($rows.Count -eq 0) {
+        [System.Windows.Forms.MessageBox]::Show('Highlight the rows you never want to see again first.', 'Maker File Sweeper') | Out-Null
+        return
+    }
+    if ($wholeFolders) {
+        $folders = @($rows | ForEach-Object { Split-Path -Parent ([string]$_['FullPath']) } | Sort-Object -Unique)
+        $affected = @($table.Rows | Where-Object {
+            $p = [string]$_['FullPath']
+            @($folders | Where-Object { $p.StartsWith($_ + '\', [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+        })
+        $list = (($folders | Select-Object -First 10) -join "`n")
+        if ($folders.Count -gt 10) { $list += "`n...and $($folders.Count - 10) more" }
+        $ans = [System.Windows.Forms.MessageBox]::Show("Never show anything from these folders (and their subfolders) again?`n`n$list`n`n$($affected.Count) file(s) in the current list will disappear. The files themselves are not touched, and you can undo this with 'Never show again... > Manage hidden items'.",
+                'Maker File Sweeper', 'YesNo', 'Question')
+        if ($ans -ne 'Yes') { return }
+        foreach ($d in $folders) {
+            $d = $d.TrimEnd('\')
+            if (-not ($script:Ignore.Folders | Where-Object { $_ -ieq $d })) { [void]$script:Ignore.Folders.Add($d) }
+        }
+        foreach ($r in $affected) { $r.Delete() }
+        $gone = $affected.Count
+    } else {
+        foreach ($r in $rows) { [void]$script:Ignore.Files.Add([string]$r['FullPath']); $r.Delete() }
+        $gone = $rows.Count
+    }
+    $table.AcceptChanges()
+    Save-Ignore
+    Set-Status "$gone file(s) won't be shown again (the files themselves were not touched). Undo with 'Never show again... > Manage hidden items'."
+}
+
+function Show-IgnoreManager {
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = 'Never-show list'; $f.Size = New-Object System.Drawing.Size(820, 520); $f.StartPosition = 'CenterParent'
+    $f.Font = $form.Font; $f.MinimizeBox = $false
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Dock = 'Top'; $lbl.Height = 44; $lbl.Padding = '6,6,6,0'
+    $lbl.Text = 'These files and folders are skipped when you SCAN. Select any you want to see again and click "Show again". (Ctrl/Shift-click for several.)'
+    $lb = New-Object System.Windows.Forms.ListBox
+    $lb.Dock = 'Fill'; $lb.SelectionMode = 'MultiExtended'; $lb.HorizontalScrollbar = $true
+    foreach ($d in ($script:Ignore.Folders | Sort-Object)) { [void]$lb.Items.Add("[Folder]  $d") }
+    foreach ($p in ($script:Ignore.Files | Sort-Object))   { [void]$lb.Items.Add("[File]    $p") }
+    $pn = New-Object System.Windows.Forms.FlowLayoutPanel
+    $pn.Dock = 'Bottom'; $pn.Height = 46; $pn.FlowDirection = 'RightToLeft'; $pn.Padding = '6,6,6,6'
+    $bClose = New-Object System.Windows.Forms.Button; $bClose.Text = 'Close'; $bClose.AutoSize = $true; $bClose.DialogResult = 'OK'
+    $bShow  = New-Object System.Windows.Forms.Button; $bShow.Text = 'Show again'; $bShow.AutoSize = $true
+    $bAll   = New-Object System.Windows.Forms.Button; $bAll.Text = 'Clear the whole list'; $bAll.AutoSize = $true
+    $pn.Controls.AddRange(@($bClose, $bShow, $bAll))
+    $bShow.Add_Click({
+        foreach ($item in @($lb.SelectedItems)) {
+            $t = [string]$item
+            if ($t.StartsWith('[Folder]')) {
+                $d = $t.Substring(8).Trim()
+                foreach ($x in @($script:Ignore.Folders | Where-Object { $_ -ieq $d })) { $script:Ignore.Folders.Remove($x) }
+            } else {
+                [void]$script:Ignore.Files.Remove($t.Substring(6).Trim())
+            }
+            $lb.Items.Remove($item)
+        }
+        Save-Ignore
+    })
+    $bAll.Add_Click({
+        if ([System.Windows.Forms.MessageBox]::Show('Show everything again (empty the never-show list)?', 'Maker File Sweeper', 'YesNo', 'Question') -eq 'Yes') {
+            $script:Ignore.Files.Clear(); $script:Ignore.Folders.Clear(); $lb.Items.Clear(); Save-Ignore
+        }
+    })
+    $f.AcceptButton = $bClose
+    $f.Controls.Add($lb); $f.Controls.Add($pn); $f.Controls.Add($lbl)
+    [void]$f.ShowDialog($form)
+    $f.Dispose()
+    Set-Status 'Never-show list updated. Click SCAN to refresh the list.'
+}
+
+$neverMenu = New-Object System.Windows.Forms.ContextMenuStrip
+$miNeverFiles   = $neverMenu.Items.Add('Never show these files again')
+$miNeverFolders = $neverMenu.Items.Add('Never show anything in these files'' folders again')
+[void]$neverMenu.Items.Add('-')
+$miNeverManage  = $neverMenu.Items.Add('Manage hidden items...')
+$miNeverFiles.Add_Click({ try { Invoke-NeverShow $false } catch { [System.Windows.Forms.MessageBox]::Show("Problem:`n$($_.Exception.Message)", 'Maker File Sweeper') | Out-Null } })
+$miNeverFolders.Add_Click({ try { Invoke-NeverShow $true } catch { [System.Windows.Forms.MessageBox]::Show("Problem:`n$($_.Exception.Message)", 'Maker File Sweeper') | Out-Null } })
+$miNeverManage.Add_Click({ try { Show-IgnoreManager } catch { [System.Windows.Forms.MessageBox]::Show("Problem:`n$($_.Exception.Message)", 'Maker File Sweeper') | Out-Null } })
+$btnNever.Add_Click({ $neverMenu.Show($btnNever, 0, $btnNever.Height) })
 
 $btnHideRows.Add_Click({ try { Invoke-RemoveFromList } catch { [System.Windows.Forms.MessageBox]::Show("Problem:`n$($_.Exception.Message)", 'Maker File Sweeper') | Out-Null } })
 $btnScan.Add_Click({ if ($script:Scanning) { $script:StopScan = $true; Set-Status 'Stopping...' } else { Invoke-Scan; Apply-ImageFilter } })
