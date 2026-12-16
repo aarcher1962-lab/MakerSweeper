@@ -1116,7 +1116,7 @@ foreach ($c in @(
 
 # ------------------------------------------------------------------ UI
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'Maker File Sweeper  -  v4.0'
+$form.Text = 'Maker File Sweeper  -  v4.1'
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $form.Size = New-Object System.Drawing.Size([Math]::Min(1600, $wa.Width - 40), [Math]::Min(860, $wa.Height - 40))
 $form.StartPosition = 'CenterScreen'
@@ -1169,10 +1169,10 @@ function Update-ScanInfo {
 
 $topButtons = New-Object System.Windows.Forms.FlowLayoutPanel
 $topButtons.Dock = 'Right'; $topButtons.AutoSize = $true; $topButtons.WrapContents = $false; $topButtons.Padding = '8,0,0,0'
-$btnScan.AutoSize = $true; $btnScan.MinimumSize = '150,64'
+$btnScan.AutoSize = $true; $btnScan.MinimumSize = '150,56'; $btnScan.Margin = '4,0,6,4'
 $topButtons.Controls.Add($btnScan)
 
-$top.Height = 80
+$top.Height = 96; $top.Padding = '8,4,8,6'
 $top.Controls.Add($lblScanInfo)
 $top.Controls.Add($topButtons)
 $top.Controls.Add($topHeader)
@@ -2787,6 +2787,9 @@ $btnCsv.Add_Click({
 $form.Add_Shown({
     Refresh-Projects
     Update-ScanInfo
+    # make the top bar tall enough for the SCAN button at any Windows display scaling
+    $need = $topButtons.PreferredSize.Height + $top.Padding.Top + $top.Padding.Bottom + 4
+    if ($top.Height -lt $need) { $top.Height = $need }
     try { $split.SplitterDistance = [Math]::Max(400, $split.Width - 430) } catch { }
     if (-not $script:PreviewOK) {
         foreach ($pn in @($paneScan, $paneExp)) { $pn.Info.Text = "Previews could not start on this PC:`n$script:PreviewErr" }
