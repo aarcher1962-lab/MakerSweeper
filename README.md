@@ -27,7 +27,12 @@ It was built by a hobbyist, for hobbyists, to make a multi-machine maker setup f
 - Move, copy, rename, delete and create folders, using buttons or **drag-and-drop** (hold **Ctrl** to copy).
 - Deleted items go to the **Recycle Bin**. The main Maker folders are protected.
 
-### Preview pane (both tabs)
+### Settings tab
+- **Folders to scan:** add, remove, or reset to the defaults (Desktop, Downloads, Documents, Pictures).
+- **File types to look for**, in four panels: **Images**, **Audio**, **Documents** and **Project / app files** (LightBurn, xTool, Silhouette, Fusion, slicer and CNC formats and more). Each panel has **Default**, **All** and **Clear All**, and the Project panel has **Add type...** for anything not listed. Each type shows which project subfolder it goes into.
+- Settings are saved automatically.
+
+### Preview pane (Scan/Move and Explore tabs)
 Click a file and see it, without opening another program:
 
 | File type | Preview |

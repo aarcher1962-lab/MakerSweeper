@@ -58,18 +58,152 @@ function Test-Ignored([string]$path) {
 }
 $script:Ignore = Load-Ignore
 
-# File type -> project subfolder
-$TypeMap = @{
-    '.lbrn'='Laser';  '.lbrn2'='Laser'; '.xcs'='Design';  '.clb'='Laser'
-    '.stl'='Print';   '.3mf'='Print';   '.obj'='Print';  '.gcode'='Print'
-    '.nc'='CNC';      '.tap'='CNC';     '.ngc'='CNC';    '.cnc'='CNC'
-    '.svg'='Design';  '.dxf'='Design';  '.ai'='Design';  '.eps'='Design'; '.cdr'='Design'
-    '.f3d'='Design';  '.f3z'='Design';  '.step'='Design';'.stp'='Design'
-    '.sc'='Design';   '.blend'='Design';'.studio'='Design'; '.studio3'='Design'
-    '.xs'='Design'      # xTool Studio / Creative Space projects (.xs, .xcs) both go to Design
-    '.jpg'='Photos';  '.jpeg'='Photos'; '.jfif'='Photos'; '.png'='Photos';  '.gif'='Photos'
-    '.bmp'='Photos';  '.tif'='Photos';  '.tiff'='Photos'; '.webp'='Photos'; '.heic'='Photos'; '.heif'='Photos'
+# ------------------------------------------------------------------ file-type catalog (Settings tab)
+# Each line: extension | description | panel | project subfolder | 1 = on by default
+$CatalogText = @'
+.jpg|JPEG photo|Image|Photos|1
+.jpeg|JPEG photo|Image|Photos|1
+.jfif|JPEG (web download)|Image|Photos|1
+.png|PNG image|Image|Photos|1
+.gif|GIF image|Image|Photos|1
+.bmp|Bitmap image|Image|Photos|1
+.tif|TIFF image|Image|Photos|1
+.tiff|TIFF image|Image|Photos|1
+.webp|WebP image|Image|Photos|1
+.heic|HEIC phone photo|Image|Photos|1
+.heif|HEIF phone photo|Image|Photos|1
+.avif|AVIF image|Image|Photos|0
+.jxl|JPEG XL image|Image|Photos|0
+.ico|Icon|Image|Photos|0
+.tga|Targa image|Image|Photos|0
+.psd|Photoshop image|Image|Photos|0
+.dng|Camera RAW (DNG)|Image|Photos|0
+.cr2|Canon RAW|Image|Photos|0
+.cr3|Canon RAW|Image|Photos|0
+.nef|Nikon RAW|Image|Photos|0
+.arw|Sony RAW|Image|Photos|0
+.orf|Olympus RAW|Image|Photos|0
+.rw2|Panasonic RAW|Image|Photos|0
+.raf|Fujifilm RAW|Image|Photos|0
+.wav|WAV audio|Audio|Audio|0
+.mp3|MP3 audio|Audio|Audio|0
+.m4a|M4A / AAC audio|Audio|Audio|0
+.aac|AAC audio|Audio|Audio|0
+.flac|FLAC audio|Audio|Audio|0
+.ogg|Ogg Vorbis audio|Audio|Audio|0
+.opus|Opus audio|Audio|Audio|0
+.wma|Windows Media audio|Audio|Audio|0
+.aif|AIFF audio|Audio|Audio|0
+.aiff|AIFF audio|Audio|Audio|0
+.mid|MIDI music|Audio|Audio|0
+.midi|MIDI music|Audio|Audio|0
+.amr|Phone voice recording|Audio|Audio|0
+.aup3|Audacity project|Audio|Audio|0
+.pdf|PDF document|Document|Docs|0
+.doc|Word document (old)|Document|Docs|0
+.docx|Word document|Document|Docs|0
+.odt|OpenDocument text|Document|Docs|0
+.rtf|Rich text|Document|Docs|0
+.txt|Plain text|Document|Docs|0
+.md|Markdown text|Document|Docs|0
+.xls|Excel sheet (old)|Document|Docs|0
+.xlsx|Excel sheet|Document|Docs|0
+.ods|OpenDocument sheet|Document|Docs|0
+.csv|CSV data|Document|Docs|0
+.ppt|PowerPoint (old)|Document|Docs|0
+.pptx|PowerPoint|Document|Docs|0
+.odp|OpenDocument slides|Document|Docs|0
+.odg|OpenDocument drawing|Document|Docs|0
+.epub|E-book|Document|Docs|0
+.xps|XPS document|Document|Docs|0
+.lbrn2|LightBurn project|Project|Laser|1
+.lbrn|LightBurn project (old)|Project|Laser|1
+.clb|LightBurn material library|Project|Laser|1
+.rld|RDWorks project|Project|Laser|0
+.rd|Ruida laser job|Project|Laser|0
+.ezd|EZCAD fiber-laser project|Project|Laser|0
+.xcs|xTool Creative Space project|Project|Design|1
+.xs|xTool Studio project|Project|Design|1
+.svg|SVG vector drawing|Project|Design|1
+.dxf|DXF drawing|Project|Design|1
+.ai|Adobe Illustrator|Project|Design|1
+.eps|EPS vector|Project|Design|1
+.cdr|CorelDRAW|Project|Design|1
+.studio|Silhouette Studio (old)|Project|Design|1
+.studio3|Silhouette Studio|Project|Design|1
+.f3d|Fusion design|Project|Design|1
+.f3z|Fusion design archive|Project|Design|1
+.step|STEP 3D model|Project|Design|1
+.stp|STEP 3D model|Project|Design|1
+.sc|SolidCraft project|Project|Design|1
+.blend|Blender project|Project|Design|1
+.afdesign|Affinity Designer|Project|Design|0
+.dwg|AutoCAD drawing|Project|Design|0
+.iges|IGES 3D model|Project|Design|0
+.igs|IGES 3D model|Project|Design|0
+.3dm|Rhino model|Project|Design|0
+.skp|SketchUp model|Project|Design|0
+.scad|OpenSCAD model|Project|Design|0
+.fcstd|FreeCAD model|Project|Design|0
+.sldprt|SolidWorks part|Project|Design|0
+.sldasm|SolidWorks assembly|Project|Design|0
+.stl|STL 3D model|Project|Print|1
+.3mf|3MF print project|Project|Print|1
+.obj|OBJ 3D model|Project|Print|1
+.gcode|Printer G-code|Project|Print|1
+.bgcode|Prusa binary G-code|Project|Print|0
+.gx|FlashForge print file|Project|Print|0
+.ply|PLY 3D model|Project|Print|0
+.amf|AMF 3D model|Project|Print|0
+.nc|CNC G-code|Project|CNC|1
+.tap|CNC G-code (TAP)|Project|CNC|1
+.ngc|CNC G-code (NGC)|Project|CNC|1
+.cnc|CNC G-code|Project|CNC|1
+.crv|VCarve project|Project|CNC|0
+.crv3d|Aspire / VCarve 3D project|Project|CNC|0
+.c2d|Carbide Create project|Project|CNC|0
+'@
+
+$script:Catalog = New-Object System.Collections.ArrayList
+foreach ($line in ($CatalogText -split "`r?`n")) {
+    $f = $line.Split('|')
+    if ($f.Count -lt 5) { continue }
+    [void]$script:Catalog.Add([pscustomobject]@{ Ext = $f[0]; Desc = $f[1]; Group = $f[2]; Sub = $f[3]; Default = ($f[4] -eq '1') })
 }
+
+function Read-SettingsFile {
+    if (Test-Path -LiteralPath $SettingsFile) {
+        try { return (Get-Content -LiteralPath $SettingsFile -Raw | ConvertFrom-Json) } catch { }
+    }
+    return $null
+}
+
+# Types you added yourself ("Add type..." on the Project panel), stored as ".ext|Subfolder"
+$script:CustomTypes = New-Object System.Collections.ArrayList
+$script:EnabledTypes = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+$st = Read-SettingsFile
+if ($st -and $st.PSObject.Properties['Custom']) {
+    foreach ($c in @($st.Custom)) {
+        $p = ([string]$c).Split('|')
+        if ($p.Count -ge 2 -and $p[0] -and -not ($script:Catalog | Where-Object { $_.Ext -ieq $p[0] })) {
+            [void]$script:CustomTypes.Add([string]$c)
+            [void]$script:Catalog.Add([pscustomobject]@{ Ext = $p[0].ToLower(); Desc = 'Added by you'; Group = 'Project'; Sub = $p[1]; Default = $false })
+        }
+    }
+}
+if ($st -and $st.PSObject.Properties['Types']) {
+    foreach ($t in @($st.Types)) { if ($t) { [void]$script:EnabledTypes.Add([string]$t) } }
+} else {
+    foreach ($c in $script:Catalog) { if ($c.Default) { [void]$script:EnabledTypes.Add($c.Ext) } }
+}
+
+# The map the scan uses: extension -> project subfolder (only the types ticked on the Settings tab)
+function Update-TypeMap {
+    $m = @{}
+    foreach ($c in $script:Catalog) { if ($script:EnabledTypes.Contains($c.Ext)) { $m[$c.Ext] = $c.Sub } }
+    $script:TypeMap = $m
+}
+Update-TypeMap
 
 # Any path containing one of these is skipped
 $ExcludeParts = @(
@@ -982,7 +1116,7 @@ foreach ($c in @(
 
 # ------------------------------------------------------------------ UI
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'Maker File Sweeper  -  v3.6'
+$form.Text = 'Maker File Sweeper  -  v4.0'
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $form.Size = New-Object System.Drawing.Size([Math]::Min(1600, $wa.Width - 40), [Math]::Min(860, $wa.Height - 40))
 $form.StartPosition = 'CenterScreen'
@@ -1024,22 +1158,22 @@ Reset-ForFlow @($lblSrc, $chkHideDup, $chkImages, $btnAdd, $btnRem, $btnScan)
 $lblSrc.Margin = '4,6,16,4'; $chkHideDup.Margin = '4,4,16,4'
 
 $topHeader = New-Object System.Windows.Forms.FlowLayoutPanel
-$topHeader.Dock = 'Top'; $topHeader.AutoSize = $true; $topHeader.WrapContents = $false
-$topHeader.Controls.AddRange(@($lblSrc, $chkHideDup, $chkImages))
+$topHeader.Dock = 'Top'; $topHeader.AutoSize = $true; $topHeader.WrapContents = $true
+$topHeader.Controls.AddRange(@($chkHideDup, $chkImages))
+
+$lblScanInfo = New-Object System.Windows.Forms.Label
+$lblScanInfo.Dock = 'Top'; $lblScanInfo.Height = 28; $lblScanInfo.TextAlign = 'MiddleLeft'; $lblScanInfo.Padding = '6,0,0,0'
+function Update-ScanInfo {
+    $lblScanInfo.Text = "Scanning $($lstSrc.Items.Count) folder(s) for $($script:TypeMap.Count) file type(s).   Change these on the Settings tab."
+}
 
 $topButtons = New-Object System.Windows.Forms.FlowLayoutPanel
 $topButtons.Dock = 'Right'; $topButtons.AutoSize = $true; $topButtons.WrapContents = $false; $topButtons.Padding = '8,0,0,0'
-$srcBtnCol = New-Object System.Windows.Forms.FlowLayoutPanel
-$srcBtnCol.FlowDirection = 'TopDown'; $srcBtnCol.AutoSize = $true; $srcBtnCol.WrapContents = $false; $srcBtnCol.Margin = '0,0,0,0'
-$btnAdd.AutoSize = $true; $btnAdd.MinimumSize = '120,30'
-$btnRem.AutoSize = $true; $btnRem.MinimumSize = '120,30'
-$srcBtnCol.Controls.AddRange(@($btnAdd, $btnRem))
-$btnScan.AutoSize = $true; $btnScan.MinimumSize = '150,72'
-$topButtons.Controls.AddRange(@($srcBtnCol, $btnScan))
+$btnScan.AutoSize = $true; $btnScan.MinimumSize = '150,64'
+$topButtons.Controls.Add($btnScan)
 
-$lstSrc.Dock = 'Fill'; $lstSrc.Anchor = 'Top,Left'
-$top.Height = 130
-$top.Controls.Add($lstSrc)
+$top.Height = 80
+$top.Controls.Add($lblScanInfo)
 $top.Controls.Add($topButtons)
 $top.Controls.Add($topHeader)
 
@@ -1303,7 +1437,254 @@ $tabExplore.Controls.Add($lblExpStatus)
 $tabExplore.Controls.Add($lblCrumb)
 $tabExplore.Controls.Add($expTool)
 
-$tabs.TabPages.AddRange(@($tabScan, $tabExplore))
+# --- Settings tab
+function Save-AllSettings {
+    try {
+        @{ Sources = @($lstSrc.Items); Types = @($script:EnabledTypes); Custom = @($script:CustomTypes) } |
+            ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $SettingsFile -Encoding UTF8
+    } catch { }
+}
+
+$tabSettings = New-Object System.Windows.Forms.TabPage
+$tabSettings.Text = 'Settings'
+
+# folders to scan (moved here from the Scan/Move tab)
+$grpSrc = New-Object System.Windows.Forms.GroupBox
+$grpSrc.Text = 'Folders to scan'; $grpSrc.Dock = 'Top'; $grpSrc.Height = 190; $grpSrc.Padding = '10,8,10,10'
+$grpSrc.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+$btnSrcDefault = New-Object System.Windows.Forms.Button
+$btnSrcDefault.Text = 'Reset to defaults'
+foreach ($b in @($btnAdd, $btnRem, $btnSrcDefault)) {
+    $b.AutoSize = $true; $b.MinimumSize = New-Object System.Drawing.Size(150, 32); $b.Margin = '8,2,0,4'
+    $b.Font = $form.Font; $b.Anchor = 'Top,Left'
+}
+$srcBtns = New-Object System.Windows.Forms.FlowLayoutPanel
+$srcBtns.Dock = 'Right'; $srcBtns.FlowDirection = 'TopDown'; $srcBtns.AutoSize = $true; $srcBtns.WrapContents = $false
+$srcBtns.Controls.AddRange(@($btnAdd, $btnRem, $btnSrcDefault))
+$lstSrc.Dock = 'Fill'; $lstSrc.Font = $form.Font; $lstSrc.IntegralHeight = $false
+$grpSrc.Controls.Add($lstSrc)
+$grpSrc.Controls.Add($srcBtns)
+
+# the four file-type panels
+function Set-PanelChecks($p, [string]$mode, [bool]$noSync = $false) {
+    $p.Loading = $true
+    try {
+        for ($i = 0; $i -lt $p.Entries.Count; $i++) {
+            if ($mode -eq 'default') { $on = [bool]$p.Entries[$i].Default }
+            elseif ($mode -eq 'all') { $on = $true }
+            elseif ($mode -eq 'none') { $on = $false }
+            else { $on = $script:EnabledTypes.Contains($p.Entries[$i].Ext) }
+            $p.List.SetItemChecked($i, $on)
+        }
+    } finally { $p.Loading = $false }
+    if ($mode -eq 'default') { $p.RbDefault.Checked = $true }
+    elseif ($mode -eq 'all') { $p.RbAll.Checked = $true }
+    elseif ($mode -eq 'none') { $p.RbDefault.Checked = $false; $p.RbAll.Checked = $false }
+    else { Update-PanelRadios $p }
+    if (-not $noSync) { Sync-TypesFromPanels }
+}
+
+# Default / All light up when the ticks match them exactly; otherwise neither is selected (your own mix).
+function Update-PanelRadios($p) {
+    $isDef = $true; $isAll = $true
+    for ($i = 0; $i -lt $p.Entries.Count; $i++) {
+        $on = $p.List.GetItemChecked($i)
+        if ($on -ne [bool]$p.Entries[$i].Default) { $isDef = $false }
+        if (-not $on) { $isAll = $false }
+    }
+    $p.RbDefault.Checked = $isDef
+    $p.RbAll.Checked = ($isAll -and -not $isDef)
+}
+
+function Sync-TypesFromPanels {
+    $script:EnabledTypes.Clear()
+    foreach ($p in $script:TypePanels) {
+        $n = 0
+        for ($i = 0; $i -lt $p.Entries.Count; $i++) {
+            if ($p.List.GetItemChecked($i)) { [void]$script:EnabledTypes.Add($p.Entries[$i].Ext); $n++ }
+        }
+        $p.Count.Text = "$n of $($p.Entries.Count) selected"
+    }
+    Update-TypeMap
+    Save-AllSettings
+    Update-ScanInfo
+}
+
+function New-TypePanel([string]$title, [string]$group) {
+    $p = @{ Group = $group; Loading = $false; Entries = (New-Object System.Collections.ArrayList) }
+    $gb = New-Object System.Windows.Forms.GroupBox
+    $gb.Text = $title; $gb.Dock = 'Fill'; $gb.Padding = '8,6,8,8'; $gb.Margin = '6,6,6,6'
+    $gb.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+
+    $bar = New-Object System.Windows.Forms.FlowLayoutPanel
+    $bar.Dock = 'Top'; $bar.AutoSize = $true; $bar.WrapContents = $true
+    $rbD = New-Object System.Windows.Forms.RadioButton; $rbD.Text = 'Default'; $rbD.AutoSize = $true; $rbD.Margin = '2,6,8,2'
+    $rbA = New-Object System.Windows.Forms.RadioButton; $rbA.Text = 'All'; $rbA.AutoSize = $true; $rbA.Margin = '2,6,8,2'
+    $bClr = New-Object System.Windows.Forms.Button; $bClr.Text = 'Clear All'; $bClr.AutoSize = $true; $bClr.Margin = '2,2,2,2'
+    foreach ($c in @($rbD, $rbA, $bClr)) { $c.Font = $form.Font; $c.Tag = $p }
+    $bar.Controls.AddRange(@($rbD, $rbA, $bClr))
+    if ($group -eq 'Project') {
+        $bAdd = New-Object System.Windows.Forms.Button; $bAdd.Text = 'Add type...'; $bAdd.AutoSize = $true; $bAdd.Margin = '2,2,2,2'
+        $bAdd.Font = $form.Font; $bAdd.Tag = $p
+        $bar.Controls.Add($bAdd)
+        $bAdd.Add_Click({ try { Add-CustomType $this.Tag } catch { [System.Windows.Forms.MessageBox]::Show("Problem:`n$($_.Exception.Message)", 'Maker File Sweeper') | Out-Null } })
+    }
+
+    $clb = New-Object System.Windows.Forms.CheckedListBox
+    $clb.Dock = 'Fill'; $clb.CheckOnClick = $true; $clb.IntegralHeight = $false
+    $clb.Font = New-Object System.Drawing.Font('Consolas', 9.5); $clb.Tag = $p
+    foreach ($c in $script:Catalog) {
+        if ($c.Group -ne $group) { continue }
+        [void]$p.Entries.Add($c)
+        [void]$clb.Items.Add(('{0,-10}{1}   [{2}]' -f $c.Ext, $c.Desc, $c.Sub))
+    }
+
+    $cnt = New-Object System.Windows.Forms.Label
+    $cnt.Dock = 'Bottom'; $cnt.Height = 22; $cnt.Font = $form.Font; $cnt.TextAlign = 'MiddleLeft'
+
+    $gb.Controls.Add($clb)
+    $gb.Controls.Add($cnt)
+    $gb.Controls.Add($bar)
+
+    $rbD.Add_Click({ Set-PanelChecks $this.Tag 'default' })
+    $rbA.Add_Click({ Set-PanelChecks $this.Tag 'all' })
+    $bClr.Add_Click({ Set-PanelChecks $this.Tag 'none' })
+    # a hand-picked tick: update after the box has actually changed
+    $clb.Add_ItemCheck({
+        $q = $this.Tag
+        if (-not $q.Loading) {
+            [void]$form.BeginInvoke([Action]{ foreach ($pp in $script:TypePanels) { Update-PanelRadios $pp }; Sync-TypesFromPanels })
+        }
+    })
+
+    $p.Box = $gb; $p.List = $clb; $p.RbDefault = $rbD; $p.RbAll = $rbA; $p.Count = $cnt
+    return $p
+}
+
+function Add-CustomType($p) {
+    $ext = ([Microsoft.VisualBasic.Interaction]::InputBox("File type to add (the ending after the dot), for example:  ezd   or   .lcproj", 'Add a project file type', '')).Trim().ToLower()
+    if (-not $ext) { return }
+    if (-not $ext.StartsWith('.')) { $ext = '.' + $ext }
+    if ($ext -notmatch '^\.[a-z0-9_\-]{1,12}$') {
+        [System.Windows.Forms.MessageBox]::Show('That does not look like a file type ending (letters and numbers only).', 'Maker File Sweeper') | Out-Null
+        return
+    }
+    $existing = @($script:Catalog | Where-Object { $_.Ext -ieq $ext })
+    if ($existing.Count) {
+        [System.Windows.Forms.MessageBox]::Show("'$ext' is already listed on the $($existing[0].Group) panel - just tick it there.", 'Maker File Sweeper') | Out-Null
+        return
+    }
+    $sub = ([Microsoft.VisualBasic.Interaction]::InputBox("Which project subfolder should '$ext' files go in?`n`nDesign, Laser, Print or CNC", 'Add a project file type', 'Design')).Trim()
+    $match = @('Design', 'Laser', 'Print', 'CNC') | Where-Object { $_ -ieq $sub }
+    if (-not $match) {
+        if ($sub) { [System.Windows.Forms.MessageBox]::Show('Please answer Design, Laser, Print or CNC.', 'Maker File Sweeper') | Out-Null }
+        return
+    }
+    $sub = @($match)[0]
+    $entry = [pscustomobject]@{ Ext = $ext; Desc = 'Added by you'; Group = 'Project'; Sub = $sub; Default = $false }
+    [void]$script:Catalog.Add($entry)
+    [void]$script:CustomTypes.Add("$ext|$sub")
+    [void]$p.Entries.Add($entry)
+    $p.Loading = $true
+    try { [void]$p.List.Items.Add(('{0,-10}{1}   [{2}]' -f $ext, 'Added by you', $sub), $true) } finally { $p.Loading = $false }
+    Update-PanelRadios $p
+    Sync-TypesFromPanels
+    $p.List.TopIndex = $p.List.Items.Count - 1
+}
+
+$script:TypePanels = @(
+    (New-TypePanel 'Image files' 'Image'),
+    (New-TypePanel 'Audio files' 'Audio'),
+    (New-TypePanel 'Document files' 'Document'),
+    (New-TypePanel 'Project / app files' 'Project')
+)
+
+$typesTable = New-Object System.Windows.Forms.TableLayoutPanel
+$typesTable.Dock = 'Fill'; $typesTable.ColumnCount = 4; $typesTable.RowCount = 1; $typesTable.Padding = '2,4,2,2'
+for ($i = 0; $i -lt 4; $i++) { [void]$typesTable.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 25))) }
+[void]$typesTable.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Percent', 100)))
+for ($i = 0; $i -lt 4; $i++) { $typesTable.Controls.Add($script:TypePanels[$i].Box, $i, 0) }
+
+$lblSetNote = New-Object System.Windows.Forms.Label
+$lblSetNote.Dock = 'Bottom'; $lblSetNote.Height = 28; $lblSetNote.TextAlign = 'MiddleLeft'
+$lblSetNote.Text = '  Changes are saved automatically and are used on the next SCAN.  [Laser] / [Print] / [Photos] etc. = the project subfolder that type goes into.'
+
+$lblSetTypes = New-Object System.Windows.Forms.Label
+$lblSetTypes.Dock = 'Top'; $lblSetTypes.Height = 30; $lblSetTypes.TextAlign = 'MiddleLeft'
+$lblSetTypes.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+$lblSetTypes.Text = '  File types to look for'
+
+$tabSettings.Controls.Add($typesTable)
+$tabSettings.Controls.Add($lblSetNote)
+$tabSettings.Controls.Add($lblSetTypes)
+$tabSettings.Controls.Add($grpSrc)
+
+foreach ($p in $script:TypePanels) { Set-PanelChecks $p 'saved' $true }
+Sync-TypesFromPanels
+
+$btnSrcDefault.Add_Click({
+    $lstSrc.Items.Clear()
+    foreach ($s in (Get-DefaultSources)) { [void]$lstSrc.Items.Add($s) }
+    Save-AllSettings; Update-ScanInfo
+})
+
+# --- make the tabs look like tabs: each its own colour, selected tab solid, hand cursor over them
+$script:TabColors = @(
+    [System.Drawing.Color]::FromArgb(45, 115, 200),    # Scan/Move  - blue
+    [System.Drawing.Color]::FromArgb(40, 145, 85),     # Explore    - green
+    [System.Drawing.Color]::FromArgb(205, 125, 25)     # Settings   - amber
+)
+$script:TabTints = @(
+    [System.Drawing.Color]::FromArgb(238, 245, 253),
+    [System.Drawing.Color]::FromArgb(237, 248, 241),
+    [System.Drawing.Color]::FromArgb(253, 247, 236)
+)
+$tabFont = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Bold)
+$tabs.DrawMode = 'OwnerDrawFixed'
+$tabs.SizeMode = 'Fixed'
+$tabs.ItemSize = New-Object System.Drawing.Size(190, 40)
+$tabs.ShowToolTips = $true
+$tabScan.ToolTipText = 'Find scattered maker files and move them into C:\Maker'
+$tabExplore.ToolTipText = 'Browse, move, copy, rename and delete inside C:\Maker'
+$tabSettings.ToolTipText = 'Folders to scan and file types to look for'
+$pages = @($tabScan, $tabExplore, $tabSettings)
+for ($i = 0; $i -lt $pages.Count; $i++) {
+    $pages[$i].UseVisualStyleBackColor = $false
+    $pages[$i].BackColor = $script:TabTints[$i]
+    $pages[$i].Cursor = [System.Windows.Forms.Cursors]::Default
+}
+$tabs.Add_DrawItem({
+    param($s, $e)
+    $i = $e.Index
+    $c = $script:TabColors[$i % 3]
+    $sel = ($i -eq $tabs.SelectedIndex)
+    $r = $e.Bounds
+    if ($sel) {
+        $bg = $c; $fg = [System.Drawing.Color]::White
+    } else {
+        $bg = [System.Drawing.Color]::FromArgb([int]($c.R * 0.18 + 255 * 0.82), [int]($c.G * 0.18 + 255 * 0.82), [int]($c.B * 0.18 + 255 * 0.82))
+        $fg = $c
+    }
+    $b = New-Object System.Drawing.SolidBrush($bg)
+    $e.Graphics.FillRectangle($b, $r)
+    $b.Dispose()
+    $pen = New-Object System.Drawing.Pen($c, 2)
+    $e.Graphics.DrawRectangle($pen, $r.X + 1, $r.Y + 1, $r.Width - 3, $r.Height - 3)
+    $pen.Dispose()
+    $text = $tabs.TabPages[$i].Text
+    if ($sel) { $text = '>  ' + $text + '  <' }
+    [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, $text, $tabFont, $r, $fg,
+        [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, SingleLine')
+})
+$tabs.Add_MouseMove({
+    param($s, $e)
+    $over = $false
+    for ($i = 0; $i -lt $tabs.TabCount; $i++) { if ($tabs.GetTabRect($i).Contains($e.Location)) { $over = $true } }
+    if ($over) { $tabs.Cursor = [System.Windows.Forms.Cursors]::Hand } else { $tabs.Cursor = [System.Windows.Forms.Cursors]::Default }
+})
+$tabs.Add_MouseLeave({ $tabs.Cursor = [System.Windows.Forms.Cursors]::Default })
+
+$tabs.TabPages.AddRange(@($tabScan, $tabExplore, $tabSettings))
 $form.Controls.Add($tabs)
 
 function Set-Status($text) { $lblStatus.Text = $text; [System.Windows.Forms.Application]::DoEvents() }
@@ -2221,11 +2602,11 @@ $btnAdd.Add_Click({
             [System.Windows.Forms.MessageBox]::Show('That folder is inside C:\Maker, which is already organized.', 'Maker File Sweeper') | Out-Null
             return
         }
-        [void]$lstSrc.Items.Add($dlg.SelectedPath); Save-Sources $lstSrc.Items
+        [void]$lstSrc.Items.Add($dlg.SelectedPath); Save-AllSettings; Update-ScanInfo
     }
 })
 $btnRem.Add_Click({
-    if ($lstSrc.SelectedIndex -ge 0) { $lstSrc.Items.RemoveAt($lstSrc.SelectedIndex); Save-Sources $lstSrc.Items }
+    if ($lstSrc.SelectedIndex -ge 0) { $lstSrc.Items.RemoveAt($lstSrc.SelectedIndex); Save-AllSettings; Update-ScanInfo }
 })
 # Takes highlighted rows off the list only. The files themselves are not moved, changed or deleted.
 function Invoke-RemoveFromList {
@@ -2405,6 +2786,7 @@ $btnCsv.Add_Click({
 
 $form.Add_Shown({
     Refresh-Projects
+    Update-ScanInfo
     try { $split.SplitterDistance = [Math]::Max(400, $split.Width - 430) } catch { }
     if (-not $script:PreviewOK) {
         foreach ($pn in @($paneScan, $paneExp)) { $pn.Info.Text = "Previews could not start on this PC:`n$script:PreviewErr" }
