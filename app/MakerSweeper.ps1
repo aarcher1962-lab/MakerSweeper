@@ -1116,7 +1116,7 @@ foreach ($c in @(
 
 # ------------------------------------------------------------------ UI
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'Maker File Sweeper  -  v4.1'
+$form.Text = 'Maker File Sweeper  -  v4.2'
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $form.Size = New-Object System.Drawing.Size([Math]::Min(1600, $wa.Width - 40), [Math]::Min(860, $wa.Height - 40))
 $form.StartPosition = 'CenterScreen'
@@ -1172,10 +1172,12 @@ $topButtons.Dock = 'Right'; $topButtons.AutoSize = $true; $topButtons.WrapConten
 $btnScan.AutoSize = $true; $btnScan.MinimumSize = '150,56'; $btnScan.Margin = '4,0,6,4'
 $topButtons.Controls.Add($btnScan)
 
-$top.Height = 96; $top.Padding = '8,4,8,6'
+$top.Height = 86; $top.Padding = '8,4,8,6'
+# Docking order matters: the control added LAST is placed FIRST. The SCAN column is added last so it
+# takes the full height on the right; the checkbox row and info line then fill the space to its left.
 $top.Controls.Add($lblScanInfo)
-$top.Controls.Add($topButtons)
 $top.Controls.Add($topHeader)
+$top.Controls.Add($topButtons)
 
 # --- bottom: assign + plan
 $bottom = New-Object System.Windows.Forms.Panel
